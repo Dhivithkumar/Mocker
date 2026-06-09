@@ -1,0 +1,196 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// Users model has been removed
+
+// ─── RESUMES ──────────────────────────────────────────────────────────────────
+
+model Resume {
+  id            String   @id @default(cuid())
+  fileName      String
+  fileUrl       String                // Supabase Storage URL
+  rawText       String                // Extracted text from PDF/DOCX
+  analysisStatus String @default("PENDING")
+  profile       String?                 // CandidateProfile JSON (see type)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  interviews    InterviewSession[]
+  @@index([analysisStatus])
+}
+
+// ─── JOB DESCRIPTIONS ─────────────────────────────────────────────────────────
+
+model JobDescription {
+  id            String   @id @default(cuid())
+  title         String?
+  company       String?
+  rawText       String
+  analysisStatus String @default("PENDING")
+  profile       String?             // JDProfile JSON
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  interviews    InterviewSession[]
+}
+
+// ─── INTERVIEW SESSIONS ───────────────────────────────────────────────────────
+
+model InterviewSession {
+  id              String          @id @default(cuid())
+  resumeId        String
+  jobDescriptionId String?
+  mode            String
+  totalQuestions  Int
+  currentQuestion Int             @default(0)
+  status          String   @default("CREATED")
+  currentDifficulty Int           @default(5)    // 1–10
+  overallScore    Float?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  resume          Resume          @relation(fields: [resumeId], references: [id])
+  jobDescription  JobDescription? @relation(fields: [jobDescriptionId], references: [id])
+  questions       QuestionRecord[]
+  report          Report?
+  @@index([status])
+  @@index([resumeId])
+}
+
+// ─── QUESTION RECORDS ─────────────────────────────────────────────────────────
+
+model QuestionRecord {
+  id              String       @id @default(cuid())
+  sessionId       String
+  resumeId        String
+  questionNumber  Int
+  questionText    String
+  category        String
+  subCategory     String?
+  difficulty      Int          // 1–10
+
+  answer          AnswerRecord?
+  evaluation      EvaluationRecord?
+
+  askedAt         DateTime     @default(now())
+
+  session         InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([resumeId])
+  @@index([category])
+  @@index([sessionId])
+}
+
+// ─── ANSWERS ──────────────────────────────────────────────────────────────────
+
+model AnswerRecord {
+  id              String   @id @default(cuid())
+  questionId      String   @unique
+  answerText      String
+  answerMode      String
+  voiceTranscript String?
+  durationSeconds Int?
+  submittedAt     DateTime @default(now())
+
+  question        QuestionRecord @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+}
+
+// ─── EVALUATIONS ──────────────────────────────────────────────────────────────
+
+model EvaluationRecord {
+  id              String   @id @default(cuid())
+  questionId      String   @unique
+  technicalScore  Int      // 0–100
+  communicationScore Int   // 0–100
+  confidenceScore Int      // 0–100
+  completenessScore Int    // 0–100
+  problemSolvingScore Int  // 0–100
+  depthScore      Int      // 0–100
+  practicalScore  Int      // 0–100
+  overallScore    Float    // weighted average
+  feedback        String     // FeedbackData JSON (see type)
+  createdAt       DateTime @default(now())
+
+  question        QuestionRecord @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+}
+
+// ─── REPORTS ──────────────────────────────────────────────────────────────────
+
+model Report {
+  id              String   @id @default(cuid())
+  sessionId       String   @unique
+  overallScore    Float
+  technicalScore  Float
+  communicationScore Float
+  confidenceScore Float
+  strengths       String     // String[]
+  weaknesses      String     // String[]
+  skillGaps       String     // SkillGap[]
+  knowledgeGaps   String     // String[]
+  recommendedTopics String   // String[]
+  hiringRecommendation String
+  faangReadiness  String   // e.g., "Not Ready", "Borderline", "Ready"
+  placementProbability Int // 0–100
+  roadmap         String     // RoadmapItem[]
+  studyPlan       String     // StudyPlanDay[]
+  generatedAt     DateTime @default(now())
+
+  session         InterviewSession @relation(fields: [sessionId], references: [id])
+  @@index([sessionId])
+}
+
+// ─── PROVIDER CONFIGS ─────────────────────────────────────────────────────────
+
+model ProviderConfig {
+  id          String        @id @default(cuid())
+  provider    String
+  apiKey      String        // Encrypted at rest
+  priority    Int           // Lower = tried first
+  isEnabled   Boolean       @default(true)
+  lastTestedAt DateTime?
+  lastStatus  String @default("UNKNOWN")
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([provider])
+}
+
+// ─── PROVIDER FAILOVER LOG ────────────────────────────────────────────────────
+
+model ProviderFailoverLog {
+  id            String   @id @default(cuid())
+  sessionId     String?
+  fromProvider  String
+  toProvider    String
+  reason        String
+  occurredAt    DateTime @default(now())
+  @@index([sessionId])
+}
+
+// ─── USER ANALYTICS (AGGREGATED) ─────────────────────────────────────────────
+
+model UserAnalytics {
+  id                    String   @id @default(cuid())
+  totalInterviews       Int      @default(0)
+  avgOverallScore       Float    @default(0)
+  avgTechnicalScore     Float    @default(0)
+  avgCommunicationScore Float    @default(0)
+  avgConfidenceScore    Float    @default(0)
+  totalQuestionsAnswered Int     @default(0)
+  categoryStats         String     // CategoryStat[]
+  weakTopics            String     // String[]
+  strongTopics          String     // String[]
+  scoreHistory          String     // ScoreHistoryPoint[]
+  lastUpdatedAt         DateTime @default(now())
+}
