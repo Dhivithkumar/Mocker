@@ -69,12 +69,50 @@ Respond with ONLY a strict JSON object matching this schema exactly. No markdown
     }
     const parsed = JSON.parse(text) as GeneratedQuestion;
     return parsed;
-  } catch (error) {
-    console.warn("AI generation failed, likely due to network/firewall blocking API. Falling back to MOCK question.");
-    return {
-      questionText: "Can you explain the main differences between React's functional components and class components?",
-      expectedConcepts: ["Hooks", "Lifecycle Methods", "State Management", "Syntax"],
-      tips: "Think about how you manage state and side effects in both."
-    };
+  } catch (error: any) {
+    console.warn("AI generation failed, falling back to MOCK question.", error.message);
+    
+    // Provide a variety of fallback questions to prevent infinite loops of the same question
+    const fallbacks: GeneratedQuestion[] = [
+      {
+        questionText: "Can you explain the main differences between React's functional components and class components?",
+        expectedConcepts: ["Hooks", "Lifecycle Methods", "State Management", "Syntax"],
+        tips: "Think about how you manage state and side effects in both."
+      },
+      {
+        questionText: "What is the event loop in JavaScript, and how does it handle asynchronous operations?",
+        expectedConcepts: ["Call Stack", "Task Queue", "Microtasks", "Promises"],
+        tips: "Consider how setTimeout and Promises are executed relative to synchronous code."
+      },
+      {
+        questionText: "How would you design a scalable database schema for a social media application like Twitter?",
+        expectedConcepts: ["Normalization", "NoSQL vs SQL", "Sharding", "Indexes"],
+        tips: "Think about read vs write heavy operations and eventual consistency."
+      },
+      {
+        questionText: "Describe a time when you had to debug a difficult performance issue. What was your approach?",
+        expectedConcepts: ["Profiling", "Bottlenecks", "Memory Leaks", "Optimization"],
+        tips: "Focus on the systematic steps you took to identify and resolve the problem."
+      },
+      {
+        questionText: "What are the key principles of RESTful APIs, and how do they compare to GraphQL?",
+        expectedConcepts: ["Endpoints", "Statelessness", "Over-fetching", "Under-fetching"],
+        tips: "Think about how a client requests specific data structures in both paradigms."
+      }
+    ];
+
+    // Filter out questions that have already been asked
+    const availableFallbacks = fallbacks.filter(
+      (f) => !previouslyAskedQuestions.includes(f.questionText)
+    );
+
+    // If all fallbacks have been used, just return the first one as a last resort
+    if (availableFallbacks.length === 0) {
+      return fallbacks[0];
+    }
+
+    // Pick a random fallback
+    const randomIndex = Math.floor(Math.random() * availableFallbacks.length);
+    return availableFallbacks[randomIndex];
   }
 }

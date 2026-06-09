@@ -5,8 +5,9 @@ import { GroqProvider } from "./providers/groq";
 export class ProviderManager {
   private providers: Map<string, BaseAIProvider> = new Map();
 
-  constructor() {
-    // Initialize providers based on available environment variables
+  private initializeProviders() {
+    if (this.providers.size > 0) return; // already initialized
+
     const geminiKey = process.env.SYSTEM_GEMINI_API_KEY;
     if (geminiKey) {
       this.providers.set("GEMINI", new GeminiProvider(geminiKey));
@@ -23,6 +24,8 @@ export class ProviderManager {
    * Prioritize Gemini if no provider is specified, fallback to Groq.
    */
   getProvider(preferredName?: string): BaseAIProvider {
+    this.initializeProviders();
+    
     if (preferredName && this.providers.has(preferredName)) {
       return this.providers.get(preferredName)!;
     }
@@ -42,6 +45,8 @@ export class ProviderManager {
     options: import("./providers/base-provider").AICompletionOptions,
     preferredName?: string
   ): Promise<import("./providers/base-provider").AICompletionResult> {
+    this.initializeProviders();
+
     if (this.providers.size === 0) {
       throw new Error("No AI providers configured. Please check your .env file.");
     }

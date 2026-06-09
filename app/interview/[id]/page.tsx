@@ -6,8 +6,13 @@ import { Send, Bot, User, Mic, Play, Pause, Square, AlertCircle, ArrowLeft } fro
 import Link from "next/link";
 
 interface Message {
-  role: "assistant" | "user";
+  role: "assistant" | "user" | "feedback";
   content: string;
+  evaluation?: {
+    overallScore: number;
+    feedbackText: string;
+    idealAnswer: string;
+  };
 }
 
 export default function InterviewRoom() {
@@ -18,6 +23,8 @@ export default function InterviewRoom() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [currentQuestionId, setCurrentQuestionId] = useState<string | null>(null);
+  const [waitingForNext, setWaitingForNext] = useState(false);
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -44,6 +51,7 @@ export default function InterviewRoom() {
         }
 
         if (data.question) {
+          setCurrentQuestionId(data.question.id);
           setMessages([{ role: "assistant", content: data.question.text }]);
         }
       } catch (err) {
@@ -63,7 +71,7 @@ export default function InterviewRoom() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || generating) return;
+    if (!input.trim() || generating || waitingForNext || !currentQuestionId) return;
 
     const userText = input.trim();
     setInput("");
@@ -71,10 +79,45 @@ export default function InterviewRoom() {
     setGenerating(true);
 
     try {
-      // 1. Submit the answer (we haven't built the submission endpoint yet, so we just mock the delay and fetch the next question)
-      // In a real app, we'd hit /api/interview/submit first to evaluate the answer.
+      // 1. Submit the answer to the evaluation endpoint
+      const res = await fetch("/api/interview/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          sessionId, 
+          questionId: currentQuestionId, 
+          answerText: userText 
+        }),
+      });
       
-      // 2. Fetch the next question
+      const data = await res.json();
+      
+      if (data.error) {
+        throw new Error(data.error);
+      }
+
+      // 2. Display the feedback card
+      setMessages(prev => [...prev, { 
+        role: "feedback", 
+        content: "Evaluation complete",
+        evaluation: data.evaluation
+      }]);
+      
+      // 3. Set state to wait for the user to click "Next Question"
+      setWaitingForNext(true);
+      
+    } catch (err: any) {
+      setError(err.message || "An error occurred while evaluating your answer");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleNextQuestion = async () => {
+    setWaitingForNext(false);
+    setGenerating(true);
+    
+    try {
       const res = await fetch("/api/interview/next", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -86,6 +129,7 @@ export default function InterviewRoom() {
       if (data.complete) {
         setMessages(prev => [...prev, { role: "assistant", content: "Great job! That concludes our mock interview. You can view your detailed feedback on the dashboard." }]);
       } else if (data.question) {
+        setCurrentQuestionId(data.question.id);
         setMessages(prev => [...prev, { role: "assistant", content: data.question.text }]);
       } else {
         throw new Error(data.error || "Failed to fetch next question");
@@ -150,33 +194,68 @@ export default function InterviewRoom() {
 
       {/* Chat Area */}
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 scroll-smooth bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-900/20 via-black to-black">
-        {messages.map((msg, idx) => (
-          <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"} w-full`}>
-            <div className={`flex gap-4 max-w-[85%] sm:max-w-[75%] ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
-              {/* Avatar */}
-              <div className="flex-shrink-0">
-                {msg.role === "assistant" ? (
-                  <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-                    <Bot className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+        {messages.map((msg, idx) => {
+          if (msg.role === "feedback" && msg.evaluation) {
+            return (
+              <div key={idx} className="flex justify-start w-full my-6">
+                <div className="w-full max-w-3xl mx-auto bg-gradient-to-br from-indigo-900/40 to-purple-900/40 border border-indigo-500/30 rounded-2xl p-6 shadow-xl backdrop-blur-sm">
+                  <div className="flex items-center justify-between mb-4 border-b border-white/10 pb-4">
+                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                      <Bot className="w-5 h-5 text-indigo-400" />
+                      Instant Feedback
+                    </h3>
+                    <div className="flex items-center gap-2 bg-black/40 px-3 py-1.5 rounded-full border border-white/5">
+                      <span className="text-sm text-gray-400">Score:</span>
+                      <span className={`font-bold ${msg.evaluation.overallScore >= 80 ? 'text-emerald-400' : msg.evaluation.overallScore >= 60 ? 'text-yellow-400' : 'text-red-400'}`}>
+                        {msg.evaluation.overallScore}/100
+                      </span>
+                    </div>
                   </div>
-                ) : (
-                  <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center">
-                    <User className="w-5 h-5 sm:w-6 sm:h-6 text-gray-300" />
+                  
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-sm font-semibold text-indigo-300 uppercase tracking-wider mb-2">Feedback</h4>
+                      <p className="text-gray-300 leading-relaxed text-sm">{msg.evaluation.feedbackText}</p>
+                    </div>
+                    
+                    <div className="bg-black/30 rounded-xl p-4 border border-white/5">
+                      <h4 className="text-sm font-semibold text-emerald-400 uppercase tracking-wider mb-2">Ideal Answer</h4>
+                      <p className="text-gray-300 leading-relaxed text-sm italic">"{msg.evaluation.idealAnswer}"</p>
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
-              
-              {/* Bubble */}
-              <div className={`p-4 sm:p-5 rounded-2xl ${
-                msg.role === "assistant" 
-                  ? "bg-white/5 border border-white/10 text-gray-200 rounded-tl-none shadow-sm backdrop-blur-sm leading-relaxed" 
-                  : "bg-indigo-600 text-white rounded-tr-none shadow-md leading-relaxed"
-              }`}>
-                {msg.content}
+            );
+          }
+
+          return (
+            <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"} w-full`}>
+              <div className={`flex gap-4 max-w-[85%] sm:max-w-[75%] ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
+                {/* Avatar */}
+                <div className="flex-shrink-0">
+                  {msg.role === "assistant" ? (
+                    <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+                      <Bot className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                    </div>
+                  ) : (
+                    <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center">
+                      <User className="w-5 h-5 sm:w-6 sm:h-6 text-gray-300" />
+                    </div>
+                  )}
+                </div>
+                
+                {/* Bubble */}
+                <div className={`p-4 sm:p-5 rounded-2xl ${
+                  msg.role === "assistant" 
+                    ? "bg-white/5 border border-white/10 text-gray-200 rounded-tl-none shadow-sm backdrop-blur-sm leading-relaxed" 
+                    : "bg-indigo-600 text-white rounded-tr-none shadow-md leading-relaxed"
+                }`}>
+                  {msg.content}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
         
         {generating && (
           <div className="flex justify-start w-full">
@@ -206,18 +285,29 @@ export default function InterviewRoom() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={generating ? "AI is typing..." : "Type your answer..."}
-              disabled={generating}
-              className="w-full bg-white/5 border border-white/10 text-white rounded-full py-4 pl-14 pr-14 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all placeholder-gray-500"
+              placeholder={generating ? "AI is typing..." : waitingForNext ? "Please review feedback and click Next Question" : "Type your answer..."}
+              disabled={generating || waitingForNext}
+              className="w-full bg-white/5 border border-white/10 text-white rounded-full py-4 pl-14 pr-32 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all placeholder-gray-500 disabled:opacity-50"
               autoFocus
             />
-            <button 
-              type="submit" 
-              disabled={!input.trim() || generating}
-              className="absolute right-2 p-2 bg-indigo-600 text-white rounded-full hover:bg-indigo-500 disabled:opacity-50 disabled:hover:bg-indigo-600 transition-colors shadow-lg shadow-indigo-500/20"
-            >
-              <Send className="w-5 h-5 ml-0.5" />
-            </button>
+            {waitingForNext ? (
+              <button 
+                type="button" 
+                onClick={handleNextQuestion}
+                disabled={generating}
+                className="absolute right-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-full hover:bg-emerald-500 transition-colors shadow-lg shadow-emerald-500/20"
+              >
+                Next Question
+              </button>
+            ) : (
+              <button 
+                type="submit" 
+                disabled={!input.trim() || generating || waitingForNext}
+                className="absolute right-2 p-2 bg-indigo-600 text-white rounded-full hover:bg-indigo-500 disabled:opacity-50 disabled:hover:bg-indigo-600 transition-colors shadow-lg shadow-indigo-500/20"
+              >
+                <Send className="w-5 h-5 ml-0.5" />
+              </button>
+            )}
           </form>
           <div className="text-center mt-3 text-xs text-gray-600">
             Powered by Groq & Gemini AI Engines
